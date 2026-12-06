@@ -18,7 +18,7 @@ Here's a breakdown of the repository's file structure:
 - `bedrock/merged/`: Holds consolidated *Minecraft: Bedrock Edition* language files, organized by game version.
 - `java/`: Contains *Minecraft: Java Edition* raw language files as extracted directly from the game.
 - `scripts/`: Houses utility scripts for managing and updating the translations.
-- `tools/`: Contains the tool for processing packages.
+- `tools/`: Contains tools for processing packages and managing Bedrock-related data.
 
 ## Local Running
 
@@ -47,26 +47,39 @@ To run the script locally, you need to have the following installed:
     cd ../..
     ```
 
-3. **Activate the virtual environment:**
+## GitHub Secrets
+The following GitHub Actions secrets are required to update *Minecraft: Bedrock Edition* locales.
 
-    - **Windows (PowerShell):**
+- `CIK_DATA`: ([obtain](#obtain-cik_data)) Base64-encoded CIK key data used to decrypt GDK packages.
+- `TOKENS`: ([obtain](#obtain-tokens)) Base64-encoded Xbox OAuth token JSON used by the GDK metadata fetcher.
 
-        ``` powershell
-        .venv\Scripts\Activate.ps1
-        ```
+The local files of secret data are git-ignored. Never commit or share these files or Base64 values.
 
-    - **macOS/Linux:**
+### Obtain `CIK_DATA`
 
-        ``` bash
-        source .venv/bin/activate
-        ```
+On a Windows machine, make sure both *Minecraft for Windows* and *Minecraft Preview for Windows* are installed and licensed for the current user. Open PowerShell or a terminal **as Administrator**.
 
-## GitHub Secret
+Run the following command from the repository root:
 
-The `CIK_DATA` secret must be configured to update *Minecraft: Bedrock Edition* locales.
+``` bash
+uv run tools/extract_cik.py
+```
 
-To obtain `CIK_DATA`, you need run `python tools/extract_cik.py` on a Windows machine with *Minecraft: Bedrock Edition* (release and Preview) installed.
+The script extracts the CIK files into `tools/Cik/` and prints a Base64-encoded value under `CIK_DATA:`. Copy the complete one-line value (without the `CIK_DATA:` label) and add it as the `CIK_DATA` repository secret in GitHub Actions settings.
+
+### Obtain `TOKENS`
+
+Run the following command from the repository root:
+
+``` bash
+uv run tools/get_token.py
+```
+
+On the first run, the script prints a Microsoft sign-in URL. Open it in a browser, sign in, then paste the full redirected URL (or just its `code=` value) into the terminal. The script saves the OAuth JSON to `tools/tokens.json` and prints the Base64 value.
+
+Add that one-line value as the `TOKENS` repository secret in GitHub Actions settings. Later, you may want to refresh the local token file, then use `--reauth` to sign in again.
 
 ## Ends
+
 * Inspiration: [SkyEye_FAST](https://github.com/SkyEye-FAST)
-* *Bedrock Edition* data: [mcappx.com](https://mcappx.com)
+* *Bedrock Edition* data (no `TOKENS` configured): [mcappx.com](https://mcappx.com)
