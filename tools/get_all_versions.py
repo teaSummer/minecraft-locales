@@ -13,7 +13,7 @@ def commit(edition: str, version: str, base_dir: Path) -> None:
         version (str): Version.
         base_dir (Path): Base directory.
     """
-    subprocess.run(["git", "add", "."], cwd=str(base_dir))
+    subprocess.run(["git", "add", "."], check=False, cwd=str(base_dir))
     subprocess.run(
         [
             "git",
@@ -21,6 +21,7 @@ def commit(edition: str, version: str, base_dir: Path) -> None:
             "-m",
             f"Update {edition} {version} locales",
         ],
+        check=False,
         cwd=str(base_dir),
     )
 

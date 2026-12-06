@@ -5,13 +5,13 @@ This script is used to provide the translations for Minecraft Wiki.
 
 import datetime
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import dotenv
-from mwclient import Site
 import orjson
 import regex as re
+from mwclient import Site
 
 
 def main() -> None:
@@ -33,6 +33,7 @@ def main() -> None:
                 "-c",
                 "[Environment]::GetEnvironmentVariable('JAVA_EDITION', 'User')",
             ],
+            check=False,
             capture_output=True,
         )
         .stdout.decode()
@@ -53,26 +54,26 @@ def main() -> None:
     if "-" in changed_version or "w" in changed_version:
         pagename = "Module:NameProvider/snapshot"
 
-    for filestem in data.keys():
+    for filestem in data:
         file = language_dir.joinpath(filestem + ".json")
         data[filestem] = orjson.loads(file.read_bytes())
     keys = data["en_us"].keys()
     for k in keys:
         output[k] = []
-        for filestem in data.keys():
-            output[k].append(data[filestem].get(k, data["en_us"][k]))
+        for value in data.values():
+            output[k].append(value.get(k, data["en_us"][k]))
     table = ""
     for k, v in output.items():
-        temp = "%s\n\t[ '%s' ] = " % (table, k)
+        temp = f"{table}\n\t[ '{k}' ] = "
         if isinstance(v, list):
             v = '", "'.join(
                 re.sub(r"\\(?!n)", r"\\\\", i).replace('"', '\\"').replace("\n", "\\n")
                 for i in v
             )
-            table = '%s{ "%s" },' % (temp, v)
+            table = f'{temp}{{ "{v}" }},'
         else:
-            table = '%s"%s",' % (temp, v)
-    table = "return {%s\n}" % table
+            table = f'{temp}"{v}",'
+    table = f"return {{{table}\n}}"
 
     site = Site(
         "zh.minecraft.wiki", path="/", clients_useragent=os.getenv("WIKI_USERAGENT")
@@ -82,7 +83,7 @@ def main() -> None:
     )
     site.site_init()
     page = site.pages[pagename]
-    page.edit(table, bot=edit_as_bot, summary="机器人：更新%s数据" % changed_version)
+    page.edit(table, bot=edit_as_bot, summary=f"机器人：更新{changed_version}数据")
 
 
 if __name__ == "__main__":

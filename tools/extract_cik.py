@@ -14,6 +14,7 @@ Requirements:
     - CikExtractor.exe in tools/CikExtractor/ directory
 """
 
+import logging
 import subprocess
 import sys
 from base64 import b64encode
@@ -139,11 +140,13 @@ def extract_cik_keys(tools_dir: Path, cik_output_dir: Path) -> bool:
         return True
 
     except FileNotFoundError:
-        print(f"\nError: Could not find CikExtractor.exe at {cikextractor_exe}")
-        print("Please ensure CikExtractor is properly installed")
+        logger.exception(
+            f"Error: Could not find CikExtractor.exe at {cikextractor_exe}. "
+            "Please ensure CikExtractor is properly installed."
+        )
         return False
-    except Exception as e:
-        print(f"\nFailed to run CikExtractor: {e}")
+    except BaseException:
+        logger.exception("Failed to run CikExtractor.")
         return False
 
 
@@ -183,4 +186,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    logger = logging.getLogger()
     main()
