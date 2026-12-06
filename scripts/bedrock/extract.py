@@ -8,14 +8,15 @@ Supports both UWP (.appx) and GDK (.msixvc) package formats.
 import base64
 import datetime
 import hashlib
+import logging
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+import zipfile
+from pathlib import Path
 from typing import IO
 from xml.dom import minidom
-import zipfile
 
 import dotenv
 import mclang
@@ -44,10 +45,10 @@ def get_mcappx_versions() -> dict:
         )
         response.raise_for_status()
         return response.json().get("From_mcappx.com", {})
-    except requests.RequestException as e:
-        print(f"Error fetching version information from API: {e}", file=sys.stderr)
-    except Exception as e:
-        print(f"Error parsing API response: {e}", file=sys.stderr)
+    except requests.RequestException:
+        logger.exception("Error fetching version information from API.")
+    except BaseException:
+        logger.exception("Error parsing API response.")
 
     return {}
 
@@ -84,7 +85,7 @@ def get_version_from_api(
                 target_data = version_data
 
     if not target_data:
-        print(f"\nNot found version in API")
+        print("\nNot found version in API")
         return
 
     build_type = target_data["BuildType"]
@@ -287,9 +288,9 @@ def export_files_to_structure(zip_path: Path, output_dir: Path) -> dict:
                                 inner_zip, inner_entry, output_dir / relative_path
                             )
     except zipfile.BadZipFile:
-        print(f"Error: {zip_path} is not a valid zip file", file=sys.stderr)
-    except Exception as e:
-        print(f"Error extracting from {zip_path}: {e}", file=sys.stderr)
+        logger.exception(f"{zip_path} is not a valid zip file.")
+    except BaseException:
+        logger.exception(f"Error extracting from {zip_path}.")
 
     return hash_dict
 
@@ -384,8 +385,8 @@ def download_file(url: str, output_path: Path) -> bool:
             if not is_github_actions:
                 print()
         return True
-    except requests.RequestException as e:
-        print(f"Error downloading file: {e}", file=sys.stderr)
+    except requests.RequestException:
+        logger.exception("Error downloading file.")
         if output_path.exists():
             output_path.unlink()
     return False
@@ -495,8 +496,8 @@ def process_gdk_package(msixvc_file: Path, package_type: str, output_dir: Path) 
             cik_file_path = cik_dir / f"{cik_guid}.cik"
             cik_file_path.write_bytes(cik_bytes)
             print(f"Created CIK file from environment: {cik_file_path.name}")
-        except Exception as e:
-            print(f"\nError: Invalid CIK data or hex format: {e}", file=sys.stderr)
+        except BaseException:
+            logger.exception("Invalid CIK data or hex format.")
             return {}
 
     if not cik_dir.exists():
@@ -572,8 +573,8 @@ def process_gdk_package(msixvc_file: Path, package_type: str, output_dir: Path) 
             for line in result.stderr.splitlines():
                 print(f"  {line}")
 
-    except Exception as e:
-        print(f"Failed to run XvdTool.Streaming: {e}", file=sys.stderr)
+    except BaseException:
+        logger.exception("Failed to run XvdTool.Streaming.")
         return {}
 
     print("\nOrganizing extracted files...")
@@ -633,44 +634,67 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
     package_file = None
     build_type = None
     package_type = None
-    max_retries = 3
-    retry_count = 0
 
-    while retry_count <= max_retries:
-        retry_count += 1
-        if retry_count > 1:
-            retry_msg = f"Attempt {retry_count}/{max_retries}"
-            print(f"\nVersion information incomplete, retrying... ({retry_msg})")
+    meta_database_dir = os.getenv("BEDROCK_META_DATABASE_PATH")
+    if not meta_database_dir:
+        raise RuntimeError("BEDROCK_META_DATABASE_PATH is required for GDK metadata")
 
-        version_data = get_version_from_api(target_version, metadata)
-        if not version_data:
-            print(f"Failed to get version information")
-            continue
-
-        response = requests.get(
-            "https://raw.githubusercontent.com/teaSummer/minecraft-locales/history/data.json"
+    meta_database_dir = Path(meta_database_dir)
+    client_dir = meta_database_dir / "bedrock" / "client"
+    meta_versions_file = client_dir / "versions.json"
+    if not meta_versions_file.is_file():
+        raise FileNotFoundError(
+            f"GDK versions metadata not found: {meta_versions_file}"
         )
-        response.raise_for_status()
-        recorded = response.json()["bedrock"]
-        version, package_type, build_type, download_info, version_id = version_data
-        if version in recorded:
-            return changed
 
-        package_file = None
-        if build_type == "UWP":
-            package_file = get_appx_file(download_info, version, version_id, base_dir)
-        elif build_type == "GDK":
-            package_file = download_gdk_package(download_info, version, base_dir)
-        else:
-            print(f"Unknown build type: {build_type}")
+    meta_versions = orjson.loads(meta_versions_file.read_bytes())
+    gdk_versions = meta_versions["version"]["latest"]["gdk"]
+
+    candidates = []
+    for release_type in ("release", "preview"):
+        version = gdk_versions.get(release_type)
+        if not version:
             continue
-
-        if not package_file:
-            print(f"Failed to download package", file=sys.stderr)
+        metadata_file = client_dir / release_type / "gdk" / f"{version}.json"
+        if not metadata_file.is_file():
+            print(f"Warning: GDK metadata file not found: {metadata_file}")
             continue
+        package_data = orjson.loads(metadata_file.read_bytes())
+        package = package_data.get("binaries", {}).get("arch", {}).get("x64")
+        if package and package.get("urls"):
+            candidates.append(
+                (package.get("modified_unix") or 0, release_type, version, package)
+            )
 
-        print(f"Downloaded: {package_file.name}")
-        break
+    if not candidates:
+        raise RuntimeError(
+            "No usable x64 GDK release or preview package metadata found"
+        )
+
+    _, release_type, version, package = max(candidates, key=lambda item: item[0])
+    package_type = "Release" if release_type == "release" else "Preview"
+    build_type = "GDK"
+
+    response = requests.get(
+        "https://raw.githubusercontent.com/teaSummer/minecraft-locales/history/data.json",
+        timeout=30,
+    )
+    response.raise_for_status()
+    recorded = response.json()["bedrock"]
+    if version in recorded:
+        print(f"Bedrock version {version} is already recorded; nothing to update.")
+        return False
+
+    package_file = None
+    for download_url in package["urls"]:
+        package_file = download_gdk_package(download_url, version, base_dir)
+        if package_file:
+            break
+    if not package_file:
+        raise RuntimeError(f"Failed to download GDK package for {version}")
+
+    print(f"Selected latest GDK {release_type} version: {version}")
+    print(f"Downloaded: {package_file.name}")
 
     print("\n" + "=" * 60)
     hash_dict = {}
@@ -681,7 +705,9 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
         hash_dict = export_files_to_structure(package_file, output_dir)
 
     if not hash_dict:
-        print(f"Failed to process package: {package_file}", file=sys.stderr)
+        raise RuntimeError(
+            f"Failed to extract language files from GDK package: {package_file}"
+        )
 
     print("\n" + "=" * 60)
     versions_file = base_dir / "versions.json"
@@ -690,8 +716,8 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
     if versions_file.exists():
         try:
             existing_version_data = orjson.loads(versions_file.read_bytes())
-        except Exception as e:
-            print(f"Warning: Could not read existing versions.json: {e}")
+        except BaseException:
+            logger.exception("Could not read existing versions.json.")
 
     existing_hash = existing_version_data.get("bedrock", {}).get("sha1")
     if existing_hash != hash_dict:
@@ -718,18 +744,20 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
                 "pwsh",
                 "-c",
                 f"[Environment]::SetEnvironmentVariable('BEDROCK_CHANGED', ${changed}, 'User')",
-            ]
+            ],
+            check=False,
         )
         subprocess.run(
             [
                 "pwsh",
                 "-c",
                 f"[Environment]::SetEnvironmentVariable('BEDROCK_EDITION', '{version}', 'User')",
-            ]
+            ],
+            check=False,
         )
 
     print("Version information saved:")
-    print(f"  development: {version}")
+    print(f"  {release_type}: {version}")
     print("\n" + "=" * 60)
     print("Minecraft: Bedrock Edition language file extraction completed!")
     print(f"Output directory: {output_dir}")
@@ -743,4 +771,5 @@ if __name__ == "__main__":
     export_languages = [
         l.strip() for l in os.getenv("EXPORT_LANGUAGES", "").split(",") if l
     ]
+    logger = logging.getLogger()
     main()

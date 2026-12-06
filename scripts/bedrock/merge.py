@@ -4,9 +4,9 @@ This script merges multiple language JSON files from different resource packs
 into consolidated files.
 """
 
+import logging
+from collections.abc import Sequence
 from pathlib import Path
-import sys
-from typing import Sequence
 
 import orjson
 
@@ -43,8 +43,8 @@ def merge_lang_files(file_list: list[Path]) -> dict:
         try:
             data = orjson.loads(file_path.read_bytes())
             merged.update({k: v for k, v in data.items() if k not in merged})
-        except (FileNotFoundError, PermissionError) as e:
-            print(f"Warning: Failed to read {file_path}: {e}", file=sys.stderr)
+        except (FileNotFoundError, PermissionError):
+            logger.exception(f"Failed to read {file_path}.")
 
     return dict(sorted(merged.items()))
 
@@ -131,12 +131,13 @@ def main() -> None:
             for file_path in file_list:
                 print(f"  {file_path}")
             print(f"Total keys: {len(merged_data)}")
-        except (OSError, PermissionError) as e:
-            print(f"Error writing output file {output_file}: {e}", file=sys.stderr)
+        except (OSError, PermissionError):
+            logger.exception(f"Error writing output file {output_file}.")
 
     print(f"\nAll Bedrock Edition language files merged! Output: {output_dir}")
     print("=" * 60)
 
 
 if __name__ == "__main__":
+    logger = logging.getLogger()
     main()

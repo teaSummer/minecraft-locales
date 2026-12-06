@@ -5,18 +5,19 @@ A script to update and filter Minecraft language files automatically.
 
 import datetime
 import hashlib
+import logging
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from typing import IO
 from zipfile import ZipFile
 
 import dotenv
 import mclang
+import orjson
 import regex as re
 import requests
-import orjson
 
 
 def get_version_manifest() -> dict:
@@ -90,7 +91,7 @@ def process_version(
     """
     print("\n" + "=" * 60 + f"\nProcessing development version: {target_version}\n")
 
-    version_info = next((_ for _ in versions if _["id"] == target_version))
+    version_info = next(_ for _ in versions if _["id"] == target_version)
     if not version_info:
         print(
             f"Not found version {target_version} in version manifest.", file=sys.stderr
@@ -184,8 +185,8 @@ def process_version(
 
     lang_files = tuple(
         key.split("/")[-1]
-        for key in asset_objects.keys()
-        if key.startswith("lang/") or key.startswith("minecraft/lang/")
+        for key in asset_objects
+        if key.startswith(("lang/", "minecraft/lang/"))
     )
     if export_languages:
         if lang_source == "en_US.lang":
@@ -279,8 +280,8 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
                 version, version_manifest["versions"], output_dir
             )
             break
-        except Exception as e:
-            print(f"Failed to process, there may be retrying: {e}")
+        except BaseException:
+            logger.exception("Failed to process, there may be retrying.")
     else:
         return changed
 
@@ -309,14 +310,16 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
                 "pwsh",
                 "-c",
                 f"[Environment]::SetEnvironmentVariable('JAVA_CHANGED', ${changed}, 'User')",
-            ]
+            ],
+            check=False,
         )
         subprocess.run(
             [
                 "pwsh",
                 "-c",
                 f"[Environment]::SetEnvironmentVariable('JAVA_EDITION', '{version}', 'User')",
-            ]
+            ],
+            check=False,
         )
 
     print("\n" + "=" * 60)
@@ -335,4 +338,5 @@ if __name__ == "__main__":
     export_languages = [
         l.strip() for l in os.getenv("EXPORT_LANGUAGES", "").split(",") if l
     ]
+    logger = logging.getLogger()
     main()

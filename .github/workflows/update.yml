@@ -19,19 +19,25 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           submodules: true
 
+      - name: Checkout Bedrock metadata database
+        uses: actions/checkout@v7
+        with:
+          repository: reversedcodes/minecraft-bedrock-meta-database
+          path: meta-database
+
       - name: Set up .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 9.0.x
 
       - name: Set up Python and uv
-        uses: astral-sh/setup-uv@v8.2.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
-          python-version: 3.11
+          python-version: 3.12
 
       - name: Install dependencies
         env:
@@ -44,6 +50,8 @@ jobs:
       - name: Update language files
         env:
           CIK_DATA: ${{ secrets.CIK_DATA }}
+          TOKENS: ${{ secrets.TOKENS }}
+          BEDROCK_META_DATABASE_PATH: ${{ github.workspace }}/meta-database
           EXPORT_LANGUAGES: ${{ inputs.export_languages || secrets.EXPORT_LANGUAGES }}
           WIKI_USERAGENT: ${{ secrets.WIKI_USERAGENT }}
           WIKI_BOT_USERNAME: ${{ secrets.WIKI_BOT_USERNAME }}
@@ -63,6 +71,7 @@ jobs:
             git checkout -- versions.json
           }
           $JAVA_COMMIT = git log --grep '^Update Minecraft: Java Edition .* locales$' -1 --format=%H
+          uv run meta-database/scripts/gdk.py
           uv run scripts/bedrock/extract.py
           $BEDROCK_CHANGED = [Environment]::GetEnvironmentVariable('BEDROCK_CHANGED', 'User')
           $BEDROCK_EDITION = [Environment]::GetEnvironmentVariable('BEDROCK_EDITION', 'User')
