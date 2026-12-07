@@ -14,6 +14,7 @@ from mwclient import Site
 
 
 def main() -> None:
+    dotenv.load_dotenv(".env.local")
     dotenv.load_dotenv()
     base_dir = Path(__file__).parent
     merged_dir = base_dir.parent.parent / "bedrock" / "merged"
@@ -58,7 +59,11 @@ def main() -> None:
         temp = f"{table}\n\t[ '{k}' ] = "
         if isinstance(v, list):
             v = '", "'.join(
-                re.sub(r"\\(?!n)", r"\\\\", i).replace('"', '\\"') for i in v
+                re.sub(r"\\(?!n)", r"\\\\", i)
+                .replace('"', '\\"')
+                .replace("\r", "\\r")
+                .replace("\n", "\\n")
+                for i in v
             )
             table = f'{temp}{{ "{v}" }},'
         else:

@@ -13,7 +13,9 @@ def commit(edition: str, version: str, base_dir: Path) -> None:
         version (str): Version.
         base_dir (Path): Base directory.
     """
-    subprocess.run(["git", "add", "."], check=False, cwd=str(base_dir))
+    subprocess.run(["git", "add", "."], check=True, cwd=str(base_dir))
+    # Never include local environment values from the tracked template.
+    subprocess.run(["git", "reset", "--", ".env"], check=True, cwd=str(base_dir))
     subprocess.run(
         [
             "git",
@@ -21,7 +23,7 @@ def commit(edition: str, version: str, base_dir: Path) -> None:
             "-m",
             f"Update {edition} {version} locales",
         ],
-        check=False,
+        check=True,
         cwd=str(base_dir),
     )
 

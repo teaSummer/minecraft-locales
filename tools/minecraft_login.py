@@ -27,7 +27,7 @@ except ImportError:
 # These are the same OAuth application settings used by the GDK metadata fetcher.
 CLIENT_ID = "00000000402b5328"
 REDIRECT_URI = "https://login.live.com/oauth20_desktop.srf"
-DEFAULT_TOKEN_FILE = Path(__file__).with_name("tokens.json")
+DEFAULT_TOKEN_FILE = Path(__file__).parent / ".secrets" / "minecraft_token.json"
 
 
 def get_authorization_code(value: str) -> str:
@@ -148,12 +148,14 @@ def main() -> None:
         raise
 
     print("\n" + "=" * 72)
-    print("TOKENS (Base64) — copy the following single line to GitHub Actions:")
+    print(
+        "MINECRAFT_TOKEN (Base64) — copy the following single line to GitHub Actions:"
+    )
     print("=" * 72)
     print(encoded_tokens)
     print("=" * 72)
     print(
-        "Save it as the repository secret named TOKENS. "
+        "Save it as the repository secret named MINECRAFT_TOKEN. "
         "Do not share this value or commit the local token file."
     )
 

@@ -15,6 +15,7 @@ from mwclient import Site
 
 
 def main() -> None:
+    dotenv.load_dotenv(".env.local")
     dotenv.load_dotenv()
     now = datetime.datetime.now(datetime.UTC)
     force_provide = (os.getenv("FORCE_PROVIDE") or "false").lower()
@@ -67,7 +68,10 @@ def main() -> None:
         temp = f"{table}\n\t[ '{k}' ] = "
         if isinstance(v, list):
             v = '", "'.join(
-                re.sub(r"\\(?!n)", r"\\\\", i).replace('"', '\\"').replace("\n", "\\n")
+                re.sub(r"\\(?!n)", r"\\\\", i)
+                .replace('"', '\\"')
+                .replace("\r", "\\r")
+                .replace("\n", "\\n")
                 for i in v
             )
             table = f'{temp}{{ "{v}" }},'

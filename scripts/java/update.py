@@ -19,6 +19,9 @@ import orjson
 import regex as re
 import requests
 
+logger = logging.getLogger(__name__)
+export_languages: list[str] = []
+
 
 def get_version_manifest() -> dict:
     """Get version manifest file.
@@ -71,9 +74,14 @@ def get_file(url: str, file_name: str, file_path: Path, sha1: str) -> None:
         file_path (Path): File save path
         sha1 (str): Expected SHA1 checksum
     """
-    file_path.write_bytes(get_response(url).content)
-    if get_file_hash(file_path.open("rb")) != sha1:
-        print(f'Unable to download file "{file_name}".', file=sys.stderr)
+    content = get_response(url).content
+    actual_sha1 = hashlib.sha1(content).hexdigest()
+    if actual_sha1.lower() != sha1.lower():
+        raise ValueError(
+            f'SHA1 mismatch for "{file_name}": expected {sha1}, got {actual_sha1}.'
+        )
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_bytes(content)
 
 
 def process_version(
@@ -91,7 +99,9 @@ def process_version(
     """
     print("\n" + "=" * 60 + f"\nProcessing development version: {target_version}\n")
 
-    version_info = next(_ for _ in versions if _["id"] == target_version)
+    version_info = next(
+        (item for item in versions if item["id"] == target_version), None
+    )
     if not version_info:
         print(
             f"Not found version {target_version} in version manifest.", file=sys.stderr
@@ -118,6 +128,11 @@ def process_version(
     client_sha1 = client["downloads"]["client"]["sha1"]
     jar_path = target_dir / f"Java_Edition_{target_version}.jar"
     lang_source = None
+    if jar_path.exists():
+        with jar_path.open("rb") as cached_jar:
+            cached_sha1 = get_file_hash(cached_jar)
+        if cached_sha1.lower() != client_sha1.lower():
+            jar_path.unlink()
     if not jar_path.exists():
         print(f'Downloading "client.jar" ({client_sha1})...')
         get_file(client_url, jar_path.name, jar_path, client_sha1)
@@ -169,18 +184,15 @@ def process_version(
                 )
             )
 
-    if len(hash_dict) > 1:
+    # Only skip the asset index when the client JAR supplied a complete
+    # legacy .lang set. Mixed .lang/.json entries still need the remaining locales.
+    if len(hash_dict) > 1 and all(Path(name).suffix == ".lang" for name in hash_dict):
         process_langs()
         return (asset_index, hash_dict)
-    asset_response = None
-    if "url" in asset_index:
-        print(
-            f'\nFetching asset index file "{asset_index["url"].rsplit("/", 1)[-1]}"...'
-        )
-        asset_response = get_response(asset_index["url"])
-    if asset_response is None:
-        print("Failed to retrieve asset index.", file=sys.stderr)
-        return (asset_index, hash_dict)
+    if "url" not in asset_index:
+        raise RuntimeError("The client manifest does not contain an asset index URL.")
+    print(f'\nFetching asset index file "{asset_index["url"].rsplit("/", 1)[-1]}"...')
+    asset_response = get_response(asset_index["url"])
     asset_objects = asset_response.json()["objects"]
 
     lang_files = tuple(
@@ -246,6 +258,15 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
     Returns:
         bool: True if language files changed, False otherwise
     """
+    global export_languages
+    dotenv.load_dotenv(".env.local")
+    dotenv.load_dotenv()
+    export_languages = [
+        item.strip().replace("_", "-")
+        for item in os.getenv("EXPORT_LANGUAGES", "").split(",")
+        if item.strip()
+    ]
+
     script_dir = Path(__file__).parent
     base_dir = script_dir.parent.parent
 
@@ -255,6 +276,7 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
     changed = False
     max_retries = 3
     retry_count = 0
+    last_error: Exception | None = None
 
     print("Starting Java Edition language file update process...")
     print(f"Base directory: {base_dir}")
@@ -279,11 +301,20 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
             version_data = process_version(
                 version, version_manifest["versions"], output_dir
             )
+            if not version_data:
+                raise RuntimeError(
+                    f"Failed to extract locale data for Java version {version}."
+                )
             break
-        except BaseException:
-            logger.exception("Failed to process, there may be retrying.")
+        except Exception as error:
+            last_error = error
+            logger.exception(
+                "Failed to process Java version; retrying if attempts remain."
+            )
     else:
-        return changed
+        raise RuntimeError(
+            f"Failed to update Java Edition locales after {max_retries} attempts."
+        ) from last_error
 
     assert version_data
     version_data_to_save = {
@@ -295,7 +326,8 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
         }
     }
     existing_hash = existing_data.get("java", {}).get("sha1")
-    if existing_hash != version_data[1]:
+    existing_version = existing_data.get("java", {}).get("version")
+    if existing_hash != version_data[1] or existing_version != version:
         changed = True
         version_data_to_save.update(
             {k: v for k, v in existing_data.items() if k != "java"}
@@ -334,9 +366,4 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
 
 
 if __name__ == "__main__":
-    dotenv.load_dotenv()
-    export_languages = [
-        l.strip() for l in os.getenv("EXPORT_LANGUAGES", "").split(",") if l
-    ]
-    logger = logging.getLogger()
     main()
