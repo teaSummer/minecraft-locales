@@ -95,7 +95,8 @@ def ensure_steam_file_downloader() -> Path:
     projects = list(SOURCE_ROOT.rglob("SteamFileDownloader.csproj"))
     if len(projects) != 1:
         raise RuntimeError(
-            f"Expected one SteamFileDownloader.csproj in the source archive; found {len(projects)}."
+            "Expected one SteamFileDownloader.csproj in the source archive; "
+            f"found {len(projects)}."
         )
 
     project = projects[0]
@@ -138,9 +139,25 @@ def load_account_store() -> dict[str, Any]:
         )
 
     accounts = find_key(store, "Accounts")
-    if accounts is not None and not isinstance(accounts, dict):
+    if not isinstance(accounts, dict):
+        if accounts is not None or find_key(store, "LastUsername") is not None:
+            raise RuntimeError(
+                f"Steam account store {ACCOUNT_STORE} has an invalid Accounts field."
+            )
+        accounts = {}
+    if any(not isinstance(value, str) or not value for value in accounts.values()):
         raise RuntimeError(
-            f"Steam account store {ACCOUNT_STORE} has an invalid Accounts field."
+            f"Steam account store {ACCOUNT_STORE} contains an invalid saved token."
+        )
+
+    username = find_key(store, "LastUsername")
+    if username is not None and (
+        not isinstance(username, str)
+        or not username.strip()
+        or username.casefold() not in {name.casefold() for name in accounts}
+    ):
+        raise RuntimeError(
+            f"Steam account store {ACCOUNT_STORE} has an invalid LastUsername value."
         )
 
     return store
@@ -172,7 +189,9 @@ def run_local_login(dll: Path, reauth: bool = False, qr: bool = False) -> None:
     if saved_username is not None and (
         not isinstance(saved_username, str) or not saved_username.strip()
     ):
-        raise RuntimeError("Steam account store contains an invalid LastUsername value.")
+        raise RuntimeError(
+            "Steam account store contains an invalid LastUsername value."
+        )
 
     print()
     if qr:
@@ -470,7 +489,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--update-github-secrets",
         action="store_true",
-        help="Update STEAM_USERNAME and STEAM_TOKEN in GitHub using the authenticated gh CLI.",
+        help=(
+            "Update STEAM_USERNAME and STEAM_TOKEN in GitHub using the "
+            "authenticated gh CLI."
+        ),
     )
     parser.add_argument(
         "--github-repository",
