@@ -216,55 +216,36 @@ def run_local_login(dll: Path, reauth: bool = False, qr: bool = False) -> None:
         command = ["dotnet", str(dll), "login", "--username", username]
 
     print()
-    if qr:
-        # Keep the QR code visible while Steam Mobile authorization is pending.
-        result = subprocess.run(command, cwd=ROOT, check=False)
-        output = ""
-    else:
-        # Capture the CLI output so the already-authenticated case can be
-        # distinguished from a genuine authentication failure.
-        result = subprocess.run(
-            command,
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        output = (result.stdout or "") + (result.stderr or "")
-        if result.stdout:
-            print(result.stdout, end="")
-        if result.stderr:
-            print(result.stderr, end="", file=sys.stderr)
+    # SteamFileDownloader enables its Steam Guard authenticator only when
+    # stdout is a real terminal. Never capture or redirect either output
+    # stream here: doing so silently disables new-device verification.
+    result = subprocess.run(command, cwd=ROOT, check=False)
 
     if result.returncode != 0:
-        # SteamFileDownloader may throw while disposing its WebSocket even
-        # though it reports that the account was already logged in. Accept
-        # only that explicit case, and verify the saved account and token.
-        already_logged_in = "already logged in" in output.casefold()
-        if already_logged_in:
-            try:
-                saved_username, saved_token = read_local_login()
-                expected_username = None if qr else username
-                expiry = token_expiry(saved_token)
-                token_is_current = expiry is None or expiry > datetime.now(UTC)
-                if (
-                    token_is_current
-                    and (
-                        expected_username is None
-                        or saved_username.casefold() == expected_username.casefold()
-                    )
-                ):
-                    print(
-                        "Warning: SteamFileDownloader confirmed the account was "
-                        "already logged in, but failed during WebSocket cleanup. "
-                        "The existing valid login will be used.",
-                        file=sys.stderr,
-                    )
-                    return
-            except (OSError, RuntimeError, ValueError):
-                pass
+        # A known SteamFileDownloader cleanup bug can return a failure after
+        # saving a successful login. Since output must remain attached to the
+        # terminal for Steam Guard, verify the persisted account instead of
+        # parsing captured console output.
+        try:
+            saved_username, saved_token = read_local_login()
+            expected_username = None if qr else username
+            expiry = token_expiry(saved_token)
+            token_is_current = expiry is None or expiry > datetime.now(UTC)
+            if (
+                token_is_current
+                and (
+                    expected_username is None
+                    or saved_username.casefold() == expected_username.casefold()
+                )
+            ):
+                print(
+                    "Warning: SteamFileDownloader returned an error after saving "
+                    "a valid login. The saved credentials will be used.",
+                    file=sys.stderr,
+                )
+                return
+        except (OSError, RuntimeError, ValueError):
+            pass
         raise RuntimeError(
             f"Steam login failed with exit code {result.returncode}; "
             "no GitHub secrets were updated."
