@@ -3,15 +3,8 @@
 This script extracts CIK (Content Identity Key) keys required for decrypting
 GDK (Game Development Kit) packages of Minecraft: Bedrock Edition.
 
-The script uses CikExtractor tool to dump CIK keys from the local system.
-CikExtractor must be manually configured in the tools/CikExtractor directory.
-
-Requirements:
-    - Windows operating system
-    - Administrator privileges
-    - Valid Minecraft license on this machine
-    - Python with Qiling installed (required by CikExtractor)
-    - CikExtractor.exe in tools/CikExtractor/ directory
+Build CikExtractor from the tools/CikExtractor submodule before running this
+script. The GitHub Actions build workflow publishes the Windows x64 binary.
 """
 
 import logging
@@ -20,18 +13,20 @@ import sys
 from base64 import b64encode
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 
 def extract_cik_keys(tools_dir: Path, cik_output_dir: Path) -> bool:
     """Extract CIK keys using CikExtractor.
 
     Args:
-        tools_dir (Path): Directory containing CikExtractor tool
-        cik_output_dir (Path): Directory where CIK keys will be saved
+        tools_dir: Directory containing the CikExtractor submodule.
+        cik_output_dir: Directory where CIK keys will be saved.
 
     Returns:
-        bool: True if extraction successful, False otherwise
+        True if extraction successful, False otherwise.
     """
-    cikextractor_exe = tools_dir / "CikExtractor" / "CikExtractor.exe"
+    cikextractor_exe = tools_dir / "CikExtractor" / "x64" / "CikExtractor.exe"
 
     if sys.platform != "win32":
         print("\nError: CIK extraction requires Windows")
@@ -41,11 +36,7 @@ def extract_cik_keys(tools_dir: Path, cik_output_dir: Path) -> bool:
     if not cikextractor_exe.exists():
         print("\nError: CikExtractor.exe not found")
         print(f"Expected location: {cikextractor_exe}")
-        print("\nPlease manually download CikExtractor from:")
-        print("  https://github.com/LukeFZ/CikExtractor/releases")
-        print(f"Extract to: {tools_dir / 'CikExtractor'}")
-        print("\nNote: Do NOT use the pre-built binaries from GitHub Releases")
-        print("      as they may have issues. Build from source if possible.")
+        print("\nBuild it from the tools/CikExtractor submodule.")
         return False
 
     cik_output_dir.mkdir(parents=True, exist_ok=True)
@@ -53,15 +44,13 @@ def extract_cik_keys(tools_dir: Path, cik_output_dir: Path) -> bool:
     print("\nExtracting CIK keys using CikExtractor...")
     print(f"Output directory: {cik_output_dir.absolute()}")
 
-    cikextractor_dir = cikextractor_exe.parent
-
     try:
         result = subprocess.run(
             [str(cikextractor_exe), "dump", "-c", str(cik_output_dir.absolute())],
             capture_output=True,
             text=True,
             check=False,
-            cwd=str(cikextractor_dir),
+            cwd=str(cikextractor_exe.parent),
         )
 
         print(f"\nCikExtractor return code: {result.returncode}")
@@ -78,11 +67,10 @@ def extract_cik_keys(tools_dir: Path, cik_output_dir: Path) -> bool:
             print(f"\nCikExtractor failed with error code {result.returncode}")
             return False
 
-        def extract_guid(lines, product_name):
+        def extract_guid(lines: list[str], product_name: str) -> str | None:
             for i, line in enumerate(lines):
                 if product_name in line.lower():
-                    for j in range(i + 1, min(i + 10, len(lines))):
-                        next_line = lines[j]
+                    for next_line in lines[i + 1 : i + 10]:
                         if "└── ??" in next_line or "    └── ??" in next_line:
                             parts = next_line.strip().split()
                             if len(parts) >= 2:
@@ -90,62 +78,55 @@ def extract_cik_keys(tools_dir: Path, cik_output_dir: Path) -> bool:
                                 if "-" in guid_candidate and len(guid_candidate) > 30:
                                     return guid_candidate
                     break
+            return None
 
-        def find_cik_by_guid(cik_files: list[Path], guid: str) -> Path | None:
+        def find_cik_by_guid(cik_files: list[Path], guid: str | None) -> Path | None:
             if not guid:
-                return
-            for cik_file in cik_files:
-                if cik_file.stem.lower() == guid.lower():
-                    return cik_file
+                return None
+            return next(
+                (file for file in cik_files if file.stem.lower() == guid.lower()),
+                None,
+            )
 
-        def get_cik_data(cik_file: Path) -> str:
+        def get_cik_data(cik_file: Path | None) -> str:
             if not cik_file:
                 return ""
-            cik_bytes = cik_file.read_bytes()
-            cik_hex = cik_bytes.hex().upper()
-            cik_guid = cik_file.stem
-            return f"{cik_hex}@{cik_guid}"
+            cik_hex = cik_file.read_bytes().hex().upper()
+            return f"{cik_hex}@{cik_file.stem}"
 
-        minecraft_guid = minecraft_beta_guid = None
-        if result.stdout:
-            lines = result.stdout.splitlines()
-            minecraft_guid = extract_guid(lines, "microsoft.minecraftuwp_8wekyb3d8bbwe")
-            minecraft_beta_guid = extract_guid(
-                lines, "microsoft.minecraftwindowsbeta_8wekyb3d8bbwe"
-            )
+        lines = result.stdout.splitlines() if result.stdout else []
+        minecraft_guid = extract_guid(lines, "microsoft.minecraftuwp_8wekyb3d8bbwe")
+        minecraft_beta_guid = extract_guid(
+            lines, "microsoft.minecraftwindowsbeta_8wekyb3d8bbwe"
+        )
 
         cik_files = list(cik_output_dir.glob("*.cik"))
         if not cik_files:
             print("\nWarning: No CIK files were extracted")
             return False
+
         print(f"\nCIK extraction successful - {len(cik_files)} key(s) extracted:")
         for cik_file in cik_files:
-            file_size = cik_file.stat().st_size
-            print(f"  - {cik_file.name} ({file_size} bytes)")
+            print(f"  - {cik_file.name} ({cik_file.stat().st_size} bytes)")
 
         minecraft_cik = find_cik_by_guid(cik_files, minecraft_guid)
         minecraft_beta_cik = find_cik_by_guid(cik_files, minecraft_beta_guid)
-        if minecraft_cik or minecraft_beta_cik:
-            print("\n" + "=" * 60)
-            print("[ GitHub Actions Secrets Configuration ]")
-        else:
+        if not minecraft_cik and not minecraft_beta_cik:
             print("\nWarning: Could not identify Minecraft CIK from extracted files")
             print("Please manually check the CIK files in the output directory")
             return False
 
+        print("\n" + "=" * 60)
+        print("[ GitHub Actions Secrets Configuration ]")
         cik_data = get_cik_data(minecraft_cik) + "&" + get_cik_data(minecraft_beta_cik)
-        cik_data = b64encode(cik_data.encode()).decode()
         print("\nCIK_DATA:")
-        print(cik_data)
+        print(b64encode(cik_data.encode()).decode())
         return True
 
     except FileNotFoundError:
-        logger.exception(
-            f"Error: Could not find CikExtractor.exe at {cikextractor_exe}. "
-            "Please ensure CikExtractor is properly installed."
-        )
+        logger.exception("Could not find CikExtractor executable: %s", cikextractor_exe)
         return False
-    except BaseException:
+    except Exception:
         logger.exception("Failed to run CikExtractor.")
         return False
 
@@ -156,7 +137,7 @@ def main() -> None:
     base_dir = script_dir.parent
 
     tools_dir = base_dir / "tools"
-    cik_dir = tools_dir / "Cik"
+    cik_dir = tools_dir / ".cache" / "Cik"
 
     print("=" * 60)
     print("CIK Key Extractor for Minecraft: Bedrock Edition")
@@ -166,7 +147,6 @@ def main() -> None:
     print(f"CIK output directory: {cik_dir}")
 
     tools_dir.mkdir(exist_ok=True)
-
     success = extract_cik_keys(tools_dir, cik_dir)
 
     print("\n" + "=" * 60)
@@ -179,12 +159,10 @@ def main() -> None:
         print("CIK extraction failed.")
         print("Please check the messages above and verify:")
         print(" - You are on Windows with Administrator rights")
-        print(" - CikExtractor.exe is in tools/CikExtractor/")
-        print(" - .NET 9 Runtime and Python 3.11 with Qiling are installed")
+        print(" - The CikExtractor submodule is initialized and built")
         print(" - Minecraft is installed and licensed on this machine")
     sys.exit(0 if success else 1)
 
 
 if __name__ == "__main__":
-    logger = logging.getLogger()
     main()

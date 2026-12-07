@@ -1,7 +1,7 @@
 [project]
 name = "minecraft-locales"
 version = "0.1.0"
-description = "Automatically updates Minecraft in-game language files (both Java Edition and Bedrock Edition)."
+description = "Automatically updates Minecraft in-game language files."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -9,11 +9,13 @@ dependencies = [
     "mclang",
     "mwclient",
     "orjson",
+    "pylocres",
     "python-dotenv",
-    "qiling",
     "regex",
     "requests",
-    "ruff",
     "urllib3",
     "xbox-webapi",
 ]
+
+[dependency-groups]
+dev = ["ruff"]

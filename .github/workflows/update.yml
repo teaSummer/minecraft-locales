@@ -32,7 +32,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
 
       - name: Set up Python and uv
         uses: astral-sh/setup-uv@v10.4.0
@@ -45,13 +45,14 @@ jobs:
         run: |
           uv sync
           cd tools/XvdTool.Streaming
-          dotnet publish XvdTool.Streaming/XvdTool.Streaming.csproj -c Release -o ./x64 -r win-x64 --no-self-contained -nowarn:ca1416,ca2022,cs0168
+          dotnet publish XvdTool.Streaming/XvdTool.Streaming.csproj -c Release -o ./x64 -r win-x64 --no-self-contained -nowarn
+          cd ../CikExtractor
+          dotnet publish CikExtractor/CikExtractor.csproj -c Release -o ./x64 -r win-x64 --no-self-contained -nowarn
 
       - name: Update language files
         env:
           CIK_DATA: ${{ secrets.CIK_DATA }}
-          TOKENS: ${{ secrets.TOKENS }}
-          BEDROCK_META_DATABASE_PATH: ${{ github.workspace }}/meta-database
+          MINECRAFT_TOKEN: ${{ secrets.MINECRAFT_TOKEN }}
           EXPORT_LANGUAGES: ${{ inputs.export_languages || secrets.EXPORT_LANGUAGES }}
           WIKI_USERAGENT: ${{ secrets.WIKI_USERAGENT }}
           WIKI_BOT_USERNAME: ${{ secrets.WIKI_BOT_USERNAME }}
@@ -61,7 +62,7 @@ jobs:
           git config user.name 'GitHub Actions'
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           uv run scripts/java/update.py
-          $JAVA_CHANGED = [Environment]::GetEnvironmentVariable('JAVA_CHANGED', 'User')
+          $JAVA_CHANGED = [Environment]::GetEnvironmentVariable('JAVA_CHANGED', 'User') -eq 'True'
           $JAVA_EDITION = [Environment]::GetEnvironmentVariable('JAVA_EDITION', 'User')
           if ($JAVA_CHANGED) {
             # uv run scripts/java/provider.py
@@ -71,13 +72,22 @@ jobs:
             git checkout -- versions.json
           }
           $JAVA_COMMIT = git log --grep '^Update Minecraft: Java Edition .* locales$' -1 --format=%H
-          uv run meta-database/scripts/gdk.py
+          if ($env:MINECRAFT_TOKEN) {
+            uv run scripts/bedrock/patch_gdk_auth.py
+            uv run meta-database/scripts/gdk.py
+          } else {
+            Write-Host "MINECRAFT_TOKEN is not configured; scripts/bedrock/extract.py will use mcappx.com metadata."
+          }
           uv run scripts/bedrock/extract.py
-          $BEDROCK_CHANGED = [Environment]::GetEnvironmentVariable('BEDROCK_CHANGED', 'User')
+          $BEDROCK_CHANGED = [Environment]::GetEnvironmentVariable('BEDROCK_CHANGED', 'User') -eq 'True'
           $BEDROCK_EDITION = [Environment]::GetEnvironmentVariable('BEDROCK_EDITION', 'User')
           if ($BEDROCK_CHANGED) {
             uv run scripts/bedrock/merge.py
-            uv run scripts/bedrock/provider.py
+            if ($env:WIKI_USERAGENT -and $env:WIKI_BOT_USERNAME -and $env:WIKI_BOT_PASSWORD) {
+              uv run scripts/bedrock/provider.py
+            } else {
+              Write-Host "Skipping Bedrock Wiki publishing; configure WIKI_USERAGENT, WIKI_BOT_USERNAME and WIKI_BOT_PASSWORD to enable it."
+            }
             git add .
             git commit -m "Update Minecraft: Bedrock Edition $BEDROCK_EDITION locales"
           } else {
@@ -90,8 +100,8 @@ jobs:
             git clean -fdx
             git fetch origin history:history
             git switch --force history
-            $data = Get-Content -path data.json
-            $readme = Get-Content -path README.md
+            $data = Get-Content -path data.json -Raw
+            $readme = Get-Content -path README.md -Raw
             if ( $JAVA_CHANGED -and -not ($readme | Select-String -pattern "<!--JE-->$JAVA_EDITION \|" -quiet)) {
               $data = $data.replace('"java": {', """java"": {`r`n    ""$JAVA_EDITION"": ""$JAVA_COMMIT"",")
               $readme = $readme.replace('| <!--JE-->', "| <!--JE-->$JAVA_EDITION | [``$JAVA_COMMIT``](https://github.com/teaSummer/minecraft-locales/tree/$JAVA_COMMIT) |`r`n| ")

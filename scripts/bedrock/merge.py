@@ -10,6 +10,9 @@ from pathlib import Path
 
 import orjson
 
+logger = logging.getLogger(__name__)
+
+
 MERGE_ORDER: Sequence[str] = (
     "vanilla",
     "vanilla_*",
@@ -62,14 +65,14 @@ def get_ordered_subdirs(base_dir: Path) -> list[str]:
     if not base_dir.exists():
         return []
 
-    all_dirs = tuple(d.name for d in base_dir.iterdir() if d.is_dir())
+    all_dirs = tuple(sorted(d.name for d in base_dir.iterdir() if d.is_dir()))
 
     ordered: list[str] = []
 
     for pattern in MERGE_ORDER:
         if "*" in pattern:
             prefix = pattern.replace("*", "")
-            matched = tuple(d for d in all_dirs if d.startswith(prefix))
+            matched = tuple(sorted(d for d in all_dirs if d.startswith(prefix)))
             ordered.extend(matched)
         else:
             if pattern in all_dirs:
@@ -83,45 +86,47 @@ def get_ordered_subdirs(base_dir: Path) -> list[str]:
 
 
 def main() -> None:
-    """Main entry point for Minecraft: Bedrock Edition language file merger."""
+    """Merge the extracted Bedrock locale files into a fresh output directory."""
     script_dir = Path(__file__).parent
     base_dir = script_dir.parent.parent
-
     output_dir = base_dir / "bedrock" / "merged"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    print("Starting Bedrock Edition language file merge process...")
-    print(f"Base directory: {base_dir}")
+    src_dir = base_dir / "bedrock" / "extracted"
 
-    src_dir = output_dir.parent / "extracted"
-    if not src_dir.exists():
-        print(f"Source directory does not exist: {src_dir}")
-        return
+    if not src_dir.is_dir():
+        raise FileNotFoundError(f"Source directory does not exist: {src_dir}")
 
     ordered_subdirs = get_ordered_subdirs(src_dir)
+    if not ordered_subdirs:
+        raise RuntimeError(f"No valid resource-pack directories found in {src_dir}")
 
-    first_subdir = src_dir / ordered_subdirs[0] if ordered_subdirs else None
-    if not first_subdir or not first_subdir.exists():
-        print(f"No valid subdirectories found in {src_dir}")
-        return
+    lang_files = sorted(
+        {
+            file_path.name
+            for subdir in ordered_subdirs
+            for file_path in (src_dir / subdir).glob("*.json")
+        }
+    )
+    if not lang_files:
+        raise RuntimeError(f"No language JSON files found in {src_dir}")
 
-    lang_files = (f.name for f in first_subdir.glob("*.json"))
+    staging_dir = output_dir.with_name(f".{output_dir.name}.tmp")
+    backup_dir = output_dir.with_name(f".{output_dir.name}.bak")
+    import shutil
 
-    for lang_file in lang_files:
-        file_list: list[Path] = []
+    shutil.rmtree(staging_dir, ignore_errors=True)
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        for lang_file in lang_files:
+            file_list = [
+                src_dir / subdir / lang_file
+                for subdir in ordered_subdirs
+                if (src_dir / subdir / lang_file).is_file()
+            ]
+            if not file_list:
+                continue
 
-        for subdir in ordered_subdirs:
-            subdir_path = src_dir / subdir
-            lang_path = subdir_path / lang_file
-            if lang_path.exists():
-                file_list.append(lang_path)
-
-        if not file_list:
-            print(f"No files found for {lang_file}")
-            continue
-
-        merged_data = merge_lang_files(file_list)
-        output_file = output_dir / lang_file
-        try:
+            merged_data = merge_lang_files(file_list)
+            output_file = staging_dir / lang_file
             output_file.write_bytes(
                 orjson.dumps(
                     merged_data, option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS
@@ -131,13 +136,26 @@ def main() -> None:
             for file_path in file_list:
                 print(f"  {file_path}")
             print(f"Total keys: {len(merged_data)}")
-        except (OSError, PermissionError):
-            logger.exception(f"Error writing output file {output_file}.")
+
+        if not any(staging_dir.glob("*.json")):
+            raise RuntimeError("Merging completed without producing any locale files.")
+
+        shutil.rmtree(backup_dir, ignore_errors=True)
+        if output_dir.exists():
+            output_dir.replace(backup_dir)
+        try:
+            staging_dir.replace(output_dir)
+        except BaseException:
+            if backup_dir.exists() and not output_dir.exists():
+                backup_dir.replace(output_dir)
+            raise
+        shutil.rmtree(backup_dir, ignore_errors=True)
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
 
     print(f"\nAll Bedrock Edition language files merged! Output: {output_dir}")
     print("=" * 60)
 
 
 if __name__ == "__main__":
-    logger = logging.getLogger()
     main()

@@ -2,7 +2,19 @@
 *.jar
 *.msixvc
 /bedrock/extracted/temp_extract/
-/tools/Cik/
-/tools/tokens.json
 __pycache__/
 /meta-database/
+
+# Temporary derivative game downloads
+/.derivative-cache/
+
+# Local environment overrides, caches, extracted keys and authentication tokens
+.env.local
+/tools/.cache/
+/tools/.secrets/
+
+# Atomic extraction/merge staging directories
+/bedrock/.extracted.tmp/
+/bedrock/.extracted.bak/
+/bedrock/.merged.tmp/
+/bedrock/.merged.bak/
