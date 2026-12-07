@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 from datetime import UTC, datetime
@@ -119,10 +120,30 @@ def ensure_steam_file_downloader() -> Path:
     return dll
 
 
-def run_local_login(dll: Path, reauth: bool = False, qr: bool = False) -> None:
-    if reauth and ACCOUNT_STORE.is_file():
+def load_account_store() -> dict[str, Any]:
+    """Read and validate SteamFileDownloader's local account store."""
+    if not ACCOUNT_STORE.is_file():
+        return {}
+
+    try:
         store = json.loads(ACCOUNT_STORE.read_text(encoding="utf-8"))
-        username = find_key(store, "LastUsername") if isinstance(store, dict) else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Cannot read Steam account store {ACCOUNT_STORE}: {error}") from error
+
+    if not isinstance(store, dict):
+        raise RuntimeError(f"Steam account store {ACCOUNT_STORE} must contain a JSON object.")
+
+    accounts = find_key(store, "Accounts")
+    if accounts is not None and not isinstance(accounts, dict):
+        raise RuntimeError(f"Steam account store {ACCOUNT_STORE} has an invalid Accounts field.")
+
+    return store
+
+
+def run_local_login(dll: Path, reauth: bool = False, qr: bool = False) -> None:
+    store = load_account_store()
+    if reauth and store:
+        username = find_key(store, "LastUsername")
         if not username:
             raise RuntimeError(
                 "Cannot determine the default saved Steam account to reauthenticate."
@@ -140,11 +161,11 @@ def run_local_login(dll: Path, reauth: bool = False, qr: bool = False) -> None:
                 f"Could not remove the saved Steam login (exit code {removed.returncode}); reauthentication was cancelled."
             )
 
-    saved_username = None
-    if not reauth and ACCOUNT_STORE.is_file():
-        store = json.loads(ACCOUNT_STORE.read_text(encoding="utf-8"))
-        if isinstance(store, dict):
-            saved_username = find_key(store, "LastUsername")
+    saved_username = None if reauth else find_key(store, "LastUsername")
+    if saved_username is not None and (
+        not isinstance(saved_username, str) or not saved_username.strip()
+    ):
+        raise RuntimeError("Steam account store contains an invalid LastUsername value.")
 
     print()
     if qr:
@@ -172,7 +193,13 @@ def run_local_login(dll: Path, reauth: bool = False, qr: bool = False) -> None:
         # Capture the CLI output so the already-authenticated case can be
         # distinguished from a genuine authentication failure.
         result = subprocess.run(
-            command, cwd=ROOT, check=False, capture_output=True, text=True
+            command,
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         output = (result.stdout or "") + (result.stderr or "")
         if result.stdout:
@@ -277,10 +304,10 @@ def read_local_login() -> tuple[str, str]:
             f"Steam account store was not found: {ACCOUNT_STORE}. Run local login first."
         )
 
-    store = json.loads(ACCOUNT_STORE.read_text(encoding="utf-8"))
+    store = load_account_store()
     username = find_key(store, "LastUsername")
     accounts = find_key(store, "Accounts")
-    if not username or not isinstance(accounts, dict):
+    if not isinstance(username, str) or not username.strip() or not isinstance(accounts, dict):
         raise RuntimeError(
             "SteamFileDownloader account store has no default saved account."
         )
@@ -303,67 +330,74 @@ def read_local_login() -> tuple[str, str]:
 
 
 def token_expiry(token: str) -> datetime | None:
+    """Return a JWT expiry, or None when the token has no valid readable exp claim."""
     parts = token.split(".")
-    if len(parts) != 3:
+    if len(parts) != 3 or not parts[1]:
         return None
+
     try:
         payload = parts[1]
         payload += "=" * (-len(payload) % 4)
-        data = json.loads(base64.urlsafe_b64decode(payload))
+        decoded = base64.b64decode(
+            payload.encode("ascii"), altchars=b"-_", validate=True
+        )
+        data = json.loads(decoded)
+        if not isinstance(data, dict):
+            return None
+
         expires_at = data.get("exp")
-        if isinstance(expires_at, (int, float)):
-            return datetime.fromtimestamp(expires_at, tz=UTC)
-    except (ValueError, TypeError, json.JSONDecodeError):
+        if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)):
+            return None
+        if not expires_at > 0:
+            return None
+        return datetime.fromtimestamp(expires_at, tz=UTC)
+    except (
+        ValueError,
+        TypeError,
+        UnicodeEncodeError,
+        json.JSONDecodeError,
+        OverflowError,
+        OSError,
+    ):
         return None
-    return None
 
 
 def write_export(path: Path, username: str, refresh_token: str) -> None:
+    """Write credentials atomically so an interrupted run cannot leave a partial file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    content = (
         json.dumps(
-            {
-                "STEAM_USERNAME": username,
-                "STEAM_TOKEN": refresh_token,
-            },
+            {"STEAM_USERNAME": username, "STEAM_TOKEN": refresh_token},
             ensure_ascii=False,
             indent=2,
         )
-        + "\n",
-        encoding="utf-8",
+        + "\n"
     )
+
+    temp_path: Path | None = None
     try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as output:
+            temp_path = Path(output.name)
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
 
-
-def update_github_secrets(repository: str, username: str, refresh_token: str) -> None:
-    """Update the repository secrets using the authenticated GitHub CLI."""
-    if shutil.which("gh") is None:
-        raise RuntimeError(
-            "GitHub CLI (gh) is required for --update-github-secrets. "
-            "Install it and run 'gh auth login' first."
-        )
-
-    for name, value in (
-        ("STEAM_USERNAME", username),
-        ("STEAM_TOKEN", refresh_token),
-    ):
-        print(f"Updating GitHub Actions secret {name}...")
-        result = subprocess.run(
-            ["gh", "secret", "set", name, "--repo", repository],
-            input=value,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            details = (result.stderr or result.stdout).strip()
-            raise RuntimeError(
-                f"Could not update GitHub secret {name}: "
-                f"{details or f'gh exited with code {result.returncode}'}"
-            )
+        try:
+            temp_path.chmod(0o600)
+        except OSError:
+            pass
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 def parse_args() -> argparse.Namespace:
@@ -386,16 +420,6 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Use QR-code login instead of entering a username and password.",
     )
-    parser.add_argument(
-        "--update-github-secrets",
-        action="store_true",
-        help="Update STEAM_USERNAME and STEAM_TOKEN in GitHub using the authenticated gh CLI.",
-    )
-    parser.add_argument(
-        "--github-repository",
-        default="teaSummer/minecraft-locales",
-        help="GitHub repository whose Actions secrets should be updated.",
-    )
     return parser.parse_args()
 
 
@@ -409,10 +433,6 @@ def main() -> int:
 
         expiry = token_expiry(refresh_token)
         write_export(args.output.resolve(), username, refresh_token)
-        if args.update_github_secrets:
-            update_github_secrets(
-                args.github_repository, username, refresh_token
-            )
         print()
         print(f"Local Steam login exported for account: {username}")
         print(f"Secret file: {args.output.resolve()}")
@@ -425,15 +445,10 @@ def main() -> int:
         print(f"STEAM_USERNAME={username}", flush=True)
         print(f"STEAM_TOKEN={refresh_token}", flush=True)
         print()
-        if args.update_github_secrets:
-            print(
-                f"Updated GitHub Actions secrets in {args.github_repository}."
-            )
-        else:
-            print(
-                "To update GitHub automatically, rerun with "
-                "--update-github-secrets after installing and authenticating gh."
-            )
+        print(
+            "Update the repository's STEAM_USERNAME and STEAM_TOKEN secrets "
+            "manually with the exported values."
+        )
         print(
             "Keep the exported file private. It contains a reusable Steam login token."
         )
@@ -444,6 +459,7 @@ def main() -> int:
         subprocess.CalledProcessError,
         zipfile.BadZipFile,
         EOFError,
+        ValueError,
     ) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
