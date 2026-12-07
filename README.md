@@ -6,8 +6,10 @@ A collection of Minecraft language files, including translations for all support
 
 - *Minecraft: Java Edition*
 - *Minecraft: Bedrock Edition* (with *Minecraft Education* and *Minecraft: Pocket Edition* language files)
+<!--
 - *Minecraft Dungeons* and *Minecraft Dungeons II*
 - *Minecraft Legends*
+-->
 
 To get language files of older versions, see [history branch](https://github.com/teaSummer/minecraft-locales/blob/history/README.md).
 
