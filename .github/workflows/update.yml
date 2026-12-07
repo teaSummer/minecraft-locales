@@ -45,9 +45,9 @@ jobs:
         run: |
           uv sync
           cd tools/XvdTool.Streaming
-          dotnet publish XvdTool.Streaming/XvdTool.Streaming.csproj -c Release -o ./x64 -r win-x64 --no-self-contained -nowarn
+          dotnet publish XvdTool.Streaming/XvdTool.Streaming.csproj -c Release -o ./x64 -r win-x64 --no-self-contained -nowarn:ca1416,ca2022,cs0168
           cd ../CikExtractor
-          dotnet publish CikExtractor/CikExtractor.csproj -c Release -o ./x64 -r win-x64 --no-self-contained -nowarn
+          dotnet publish CikExtractor/CikExtractor.csproj -c Release -o ./x64 -r win-x64 --no-self-contained
 
       - name: Update language files
         env:
