@@ -940,7 +940,8 @@ If the version ID you need is between **22w42a** and **1.21.11** and the target 
 
 | Version ID | Commit SHA |
 |:----------:|:----------:|
-| <!--BE-->1.26.70.3 | [`ce5b708dd747e3104dcc7ecba74958ea6f20db9f`](https://github.com/teaSummer/minecraft-locales/tree/ce5b708dd747e3104dcc7ecba74958ea6f20db9f) |
+| <!--BE-->1.27.0.22 | [`155879a9f70b32795c43a08eab891dbe2234972a`](https://github.com/teaSummer/minecraft-locales/tree/155879a9f70b32795c43a08eab891dbe2234972a) |
+| 1.26.70.3 | [`ce5b708dd747e3104dcc7ecba74958ea6f20db9f`](https://github.com/teaSummer/minecraft-locales/tree/ce5b708dd747e3104dcc7ecba74958ea6f20db9f) |
 | 1.27.0.20 | [`7a693133e7c53319c90054e39bc2c07084922db2`](https://github.com/teaSummer/minecraft-locales/tree/7a693133e7c53319c90054e39bc2c07084922db2) |
 | 1.26.70.26 | [`6b8751379c68c6217a869f80bc78d8909e78a5af`](https://github.com/teaSummer/minecraft-locales/tree/6b8751379c68c6217a869f80bc78d8909e78a5af) |
 | 1.26.65 | [`e7cf3c69153c38084d0303d6cd68abaca9d73876`](https://github.com/teaSummer/minecraft-locales/tree/e7cf3c69153c38084d0303d6cd68abaca9d73876) |
@@ -1605,5 +1606,6 @@ If the version ID you need is between **22w42a** and **1.21.11** and the target 
 | ~~0.12.1~~ | N/A (*no version archives*) |
 | ~~0.12.0.1~~ | N/A (*no version archives*) |
 | 0.12.0 | [`fc925d17a14000ad859aa19bf86508a15edb2907`](https://github.com/teaSummer/minecraft-locales/tree/fc925d17a14000ad859aa19bf86508a15edb2907) |
+
 
 
