@@ -31,6 +31,7 @@ def main() -> None:
         .stdout.decode()
         .strip()
     )
+    changed_type = changed_type.lower()
     changed_version = os.getenv("BEDROCK_EDITION") or (
         subprocess.run(
             [
