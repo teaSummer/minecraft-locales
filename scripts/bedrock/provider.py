@@ -18,6 +18,19 @@ def main() -> None:
     dotenv.load_dotenv()
     base_dir = Path(__file__).parent
     merged_dir = base_dir.parent.parent / "bedrock" / "merged"
+    changed_type = os.getenv("BEDROCK_TYPE") or (
+        subprocess.run(
+            [
+                "pwsh",
+                "-c",
+                "[Environment]::GetEnvironmentVariable('BEDROCK_TYPE', 'User')",
+            ],
+            check=False,
+            capture_output=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
     changed_version = os.getenv("BEDROCK_EDITION") or (
         subprocess.run(
             [
@@ -43,7 +56,7 @@ def main() -> None:
     output = {}
     output["_meta.version"] = changed_version
     pagename = "Module:NameProvider/releaseBE"
-    if changed_version.count(".") > 1:
+    if changed_type == "preview":
         pagename = "Module:NameProvider/development"
 
     for filestem in data:
