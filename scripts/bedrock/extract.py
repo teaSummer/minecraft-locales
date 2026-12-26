@@ -849,6 +849,14 @@ def main(target_version: str | None = None, metadata: dict | None = None) -> boo
             [
                 "pwsh",
                 "-c",
+                f"[Environment]::SetEnvironmentVariable('BEDROCK_TYPE', '{release_type}', 'User')",
+            ],
+            check=False,
+        )
+        subprocess.run(
+            [
+                "pwsh",
+                "-c",
                 f"[Environment]::SetEnvironmentVariable('BEDROCK_EDITION', '{version}', 'User')",
             ],
             check=False,
